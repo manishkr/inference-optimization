@@ -1,4 +1,4 @@
-#include <ATen/ops/empty.h>
+#include <ATen/cuda/EmptyTensor.h>
 #include <torch/csrc/utils/pybind.h>
 #include <c10/cuda/CUDAGuard.h>
 #include <c10/cuda/CUDAStream.h>
@@ -155,7 +155,9 @@ at::Tensor attention(const at::Tensor& q, const at::Tensor& sk, const at::Tensor
 
   const c10::cuda::CUDAGuard guard(device);
   const Plan cfg = plan(s, device.index(), backend, forced, variant);
-  auto out = at::empty(q.sizes(), q.options());
+  // Use PyTorch's CUDA allocator directly. The public empty operator can launch
+  // deterministic fills. We write every output and every partial read by merge.
+  at::Tensor out = at::detail::empty_cuda(q.sizes(), q.options());
   Params p{s,
            cfg.part,
            q.data_ptr(),
@@ -170,7 +172,7 @@ at::Tensor attention(const at::Tensor& q, const at::Tensor& sk, const at::Tensor
   at::Tensor workspace;
   if (cfg.temp) {
     const i64 n = cfg.temp / (4 * (D + 2));
-    workspace = at::empty({cfg.temp / 4}, q.options().dtype(at::kFloat));
+    workspace = at::detail::empty_cuda({cfg.temp / 4}, q.options().dtype(at::kFloat));
     p.numerator = workspace.data_ptr<float>();
     p.maximum = p.numerator + n * D;
     p.denominator = p.maximum + n;

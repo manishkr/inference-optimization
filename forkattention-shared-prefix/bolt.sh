@@ -82,6 +82,11 @@ cmd_build() {
 cmd_test() {
     if [[ "${1:-}" == --sanitizer ]]; then
         shift
+        # Check in the caller's environment. Compute Sanitizer can remove an
+        # empty CUDA_VISIBLE_DEVICES when starting its child process.
+        python_run -c 'import sys, torch
+if not torch.cuda.is_available():
+    sys.exit("Sanitizer validation requires a visible CUDA device. Check the driver and CUDA_VISIBLE_DEVICES.")'
         export PATH="$TOOLS_DIR/bin:$PATH"
         command -v compute-sanitizer >/dev/null || die "Compute Sanitizer is unavailable. Install it and add it to PATH." 2
         cmd_build
@@ -89,15 +94,15 @@ cmd_test() {
         local tool
         for tool in memcheck racecheck; do
             compute-sanitizer --tool "$tool" --error-exitcode 1 "$UV_PROJECT_ENVIRONMENT/bin/python" \
-                -m pytest -p no:cacheprovider tests/test_contract.py -k sanitizer "$@"
+                -m pytest -p no:cacheprovider --require-cuda tests/test_contract.py -k sanitizer "$@"
         done
         return
     fi
     local paths=() args=()
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --cpu) paths+=(tests/test_oracle.py) ;;
-            --gpu) paths+=(tests/test_correctness.py tests/test_contract.py) ;;
+            --cpu) paths+=(tests/test_oracle.py tests/test_cli.py) ;;
+            --gpu) paths+=(tests/test_correctness.py tests/test_contract.py); args+=(--require-cuda) ;;
             --all) paths+=(tests) ;;
             *) args+=("$1") ;;
         esac

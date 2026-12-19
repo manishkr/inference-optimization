@@ -12,6 +12,14 @@ from forkattention.testing import correctness_cases  # noqa: E402
 
 def pytest_addoption(parser):
     parser.addoption("--full", action="store_true", help="All fixtures at every timed shape, two seeds")
+    parser.addoption("--require-cuda", action="store_true", help="Fail when CUDA is unavailable")
+
+
+def pytest_configure(config):
+    if config.getoption("--require-cuda") or config.getoption("--full"):
+        if not torch.cuda.is_available():
+            raise pytest.UsageError("GPU validation requires a visible CUDA device. "
+                                    "Check the driver and CUDA_VISIBLE_DEVICES, or use --cpu.")
 
 
 def pytest_generate_tests(metafunc):

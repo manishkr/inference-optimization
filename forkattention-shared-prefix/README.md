@@ -138,12 +138,19 @@ excluding the output. Both kernels use the current PyTorch CUDA stream.
 ./bolt.sh test --sanitizer
 ```
 
+Explicit GPU validation (`--gpu`, `--full` or `--sanitizer`) fails if no CUDA
+device is visible. Use `--cpu` for CPU-only validation. The default test run
+skips unavailable hardware and reports the skipped tests.
+
 The CPU suite checks the FP64 oracle against direct calculations and tests
 fixtures that expose precision loss. GPU tests cover supported backends,
 irregular lengths, head grouping, isolation, alignment, split and unsplit
 execution, workspace limits, non-default streams, input reuse and output
-lifetime. The sanitizer command runs memcheck and racecheck and requires
-`compute-sanitizer` on PATH or in `.tools/bin`.
+lifetime. A CUDA profiler check verifies one launch for unsplit calls and two
+for split calls with deterministic algorithms and memory filling enabled.
+Both correctness and sanitizer runs exercise the 128-row fast kernel on
+compatible GPUs. The sanitizer command runs memcheck and racecheck and
+requires `compute-sanitizer` on PATH or in `.tools/bin`.
 
 The full suite adds two-seed coverage of every fixture family at all 24
 benchmark shapes. It can take substantially longer than the development

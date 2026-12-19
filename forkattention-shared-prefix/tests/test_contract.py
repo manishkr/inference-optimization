@@ -4,7 +4,8 @@ import pytest
 import torch
 
 import forkattention as fa
-from forkattention.testing import Case, check_output, make_inputs, oracle, performance_cases, sample_rows
+from forkattention.testing import (WIDE_TILE_CASE, Case, check_output, make_inputs, oracle,
+                                   performance_cases, sample_rows)
 
 
 def test_invalid_arguments(device):
@@ -41,6 +42,39 @@ def test_cpu_transfer(device):
     out = fa.fork_attention(*args)
     assert out.device.index == fa._device_index(device)
     torch.testing.assert_close(out, fa.fork_attention(*(x.to(device) for x in args)), rtol=0, atol=0)
+
+
+def test_deterministic_launch_count(device, backend):
+    enabled = torch.are_deterministic_algorithms_enabled()
+    warn_only = torch.is_deterministic_algorithms_warn_only_enabled()
+    fill = torch.utils.deterministic.fill_uninitialized_memory
+    # Initialize CUPTI outside the measured calls. The first profiling session
+    # can miss the first CUDA launches while the activity collector starts up.
+    with torch.profiler.profile():
+        torch.cuda.synchronize(device)
+    try:
+        for length, expected in ((193, 1), (1001, 2)):
+            c = Case(1, 1, length, 7, 24, 4)
+            xs = make_inputs(c, device=device)
+            parts, _ = fa.partitions(*c.dims, device=device, backend=backend)
+            assert (parts > 1) == (expected == 2)
+            torch.use_deterministic_algorithms(False)
+            reference = fa.fork_attention(*xs, backend=backend)
+            torch.cuda.synchronize(device)
+            torch.use_deterministic_algorithms(True)
+            torch.utils.deterministic.fill_uninitialized_memory = True
+            with torch.profiler.profile() as prof:
+                out = fa.fork_attention(*xs, backend=backend)
+                torch.cuda.synchronize(device)
+            launches = [e.name for e in prof.events() if e.device_type == torch.autograd.DeviceType.CUDA]
+            assert len(launches) == expected, launches
+            assert all("fa::" in name for name in launches), launches
+            assert torch.are_deterministic_algorithms_enabled()
+            assert torch.utils.deterministic.fill_uninitialized_memory
+            assert torch.equal(out, reference)
+    finally:
+        torch.utils.deterministic.fill_uninitialized_memory = fill
+        torch.use_deterministic_algorithms(enabled, warn_only=warn_only)
 
 
 def test_nondefault_stream_and_lifetime(device, backend):
@@ -138,7 +172,12 @@ def test_split_and_memory(requested, device, backend):
 
 
 def test_sanitizer(device, backend):
-    for c in (Case(1, 1, 193, 7, 24, 4), Case(1, 1, 769, 3, 8, 2)):
+    for c in (Case(1, 1, 193, 7, 24, 4), Case(1, 1, 769, 3, 8, 2), WIDE_TILE_CASE):
+        if c == WIDE_TILE_CASE and backend == "fast":
+            props = torch.cuda.get_device_properties(device)
+            if props.shared_memory_per_block_optin >= 132 * 1024 and props.multi_processor_count <= 272:
+                *_, rows, tokens = fa._extension().plan(*c.dims, fa._device_index(device), backend, 0, 0)
+                assert rows == 128 and math.ceil(c.p / tokens) >= 3
         xs = make_inputs(c, device=device)
         out = fa.fork_attention(*xs, backend=backend)
         torch.cuda.synchronize(device)

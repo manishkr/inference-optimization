@@ -50,6 +50,11 @@ class Case:
         return 4 * 256 * self.b * self.r * self.hq * (self.s*self.p + self.s*(self.s+1)//2)
 
 
+# 132 rows per branch and KV head give two 128-row tiles, including a short
+# final tile. The 272 blocks fill even a 132-SM GPU without splitting the prefix.
+WIDE_TILE_CASE = Case(2, 17, 193, 33, 16, 4)
+
+
 def performance_cases():
     return [Case(b, r, p, s, h, k, workload=name)
             for name, (p, r, s) in WORKLOADS.items() for h, k in HEADS for b in (1, 8)]
@@ -68,7 +73,7 @@ def correctness_cases(full=False):
     cases += [Case(1, r, 31, 7, h, k, "branches") for h, k in HEADS for r in BRANCHES]
     cases += [Case(1, 2, 131, 17, 24, 4, pattern) for pattern in PATTERNS]
     cases += [Case(8, 2, 67, 9, 8, 2), Case(3, 3, 97, 5, 16, 4, "heads"),
-              Case(1, 1, 2, 1, 8, 2, "underflow"), *quick_cases()[:3]]
+              Case(1, 1, 2, 1, 8, 2, "underflow"), WIDE_TILE_CASE, *quick_cases()[:3]]
     if full:
         cases += [replace(c, pattern=pattern) for c in performance_cases() for pattern in PATTERNS]
     return cases

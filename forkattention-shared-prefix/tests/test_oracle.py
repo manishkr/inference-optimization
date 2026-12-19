@@ -4,13 +4,14 @@ import pytest
 import torch
 
 import forkattention as fa
-from forkattention.testing import (BRANCHES, HEADS, PATTERNS, PREFIX, QUESTIONS, Case,
+from forkattention.testing import (BRANCHES, HEADS, PATTERNS, PREFIX, QUESTIONS, WIDE_TILE_CASE, Case,
                                    check_output, correctness_cases, make_inputs, oracle,
                                    performance_cases, quick_cases, sample_rows, validate_inputs)
 
 
 def test_cases():
     cases = correctness_cases()
+    assert WIDE_TILE_CASE in cases
     assert set(PREFIX) <= {c.p for c in cases}
     assert set(QUESTIONS) <= {c.s for c in cases}
     assert {1, 2, 3, 8} <= {c.b for c in cases}
