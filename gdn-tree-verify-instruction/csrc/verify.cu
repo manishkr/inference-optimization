@@ -571,29 +571,34 @@ void run(Args x, Mode m, float *tmp, cudaStream_t stream) {
   }
   C10_CUDA_KERNEL_LAUNCH_CHECK();
 }
-template <typename Kernel> Resources inspect(Kernel k, int threads, int bytes) {
+template <typename Kernel>
+Resources inspect(const char *name, Kernel k, int threads, int bytes) {
   cudaFuncAttributes attr{};
   C10_CUDA_CHECK(cudaFuncGetAttributes(&attr, k));
   int blocks = 0;
   C10_CUDA_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, k,
                                                                threads, bytes));
-  return {attr.numRegs, int(attr.sharedSizeBytes) + bytes,
-          int(attr.localSizeBytes), blocks};
+  return {name,         threads,
+          attr.numRegs, int(attr.sharedSizeBytes),
+          bytes,        int(attr.localSizeBytes),
+          blocks};
 }
-Resources resources(Mode mode, int n) {
-  switch (mode) {
-  case Reference:
-    return inspect(states<8>, 256, (n + 1) * D * 4);
-  case Starter:
-    return inspect(solve<Starter>, 256, 0);
-  case Dense:
-    return inspect(solve<Dense>, 256, shared(n, mode));
-  case Path:
-    return inspect(solve<Path>, 256, shared(n, mode));
-  case Global:
-    return inspect(solve<Global>, 256, shared(n, mode));
-  default:
-    return inspect(verify_all_fused<2, 32>, ((n + 15) / 16) * 64,
-                   shared(n, mode));
-  }
+// Report in launch order using the actual block and dynamic storage sizes.
+std::vector<Resources> resources(Mode mode, int n) {
+  if (mode == Reference)
+    return {inspect("prepare_schedule", prepare_schedule, 64, 0),
+            inspect("states", states<8>, 256, (n + 1) * D * 4)};
+  if (mode == Starter)
+    return {inspect("gram_mma_coeff", gram_mma_coeff, 32, 0),
+            inspect("split_state", split_state<3>, 256, 0),
+            inspect("project_mma", project_mma<3>, 32, 0),
+            inspect("solve", solve<Starter>, 256, 0)};
+  if (mode == Fused)
+    return {inspect("verify_all_fused", verify_all_fused<2, 32>,
+                    ((n + 15) / 16) * 64, shared(n, mode))};
+  auto kernel = mode == Dense  ? solve<Dense>
+                : mode == Path ? solve<Path>
+                               : solve<Global>;
+  return {inspect("producer_fused", producer_fused<2, 64, true>, 128, 0),
+          inspect("solve", kernel, 256, shared(n, mode))};
 }

@@ -13,11 +13,14 @@ def offset(t):
     )
 
 
-@pytest.mark.parametrize("n", [8, 64])
-def test_sanitizer(device, backend, n):
-    x = list(map(offset, inputs(Case(16, n, "forest16"), 100, device)))
+@pytest.mark.parametrize(("h", "n"), [(16, 8), (16, 64), (48, 32)])
+def test_sanitizer(device, backend, h, n):
+    x = list(map(offset, inputs(Case(h, n, "forest16"), 100, device)))
     x[3] = x[2]
-    x[4] = x[2]
+    if h == 16:
+        x[4] = x[2]
+    if h == 48 and backend == "portable":
+        assert gdn._MODES[gdn._select(device, n, backend, h)] == "dense"
     y = gdn.gdn_tree_verify(*x, backend=backend)
     check(y, oracle(x))
 
@@ -30,7 +33,16 @@ def test_resources(device, backend, h, n):
     graph, y, meta = profile_call(
         lambda: gdn.gdn_tree_verify(*x, backend=backend), device, mode, n
     )
-    assert meta["blocks_per_sm"] >= 1
+    assert len(meta["kernels"]) == meta["launches"] <= 8
+    for kernel in meta["kernels"]:
+        assert kernel["blocks_per_sm"] >= 1 and kernel["registers"] > 0
+        assert (
+            kernel["shared_bytes"]
+            == kernel["static_shared_bytes"] + kernel["dynamic_shared_bytes"]
+        )
+    if backend == "portable":
+        assert [k["name"] for k in meta["kernels"]] == ["producer_fused", "solve"]
+    y.fill_(float("nan"))
     graph.replay()
     check(y, oracle(x))
 
@@ -68,6 +80,7 @@ def test_capture(device, backend):
     for seed, f in enumerate(["roots", "binary", "forest16", "roots"]):
         for dst, src in zip(x, inputs(Case(48, 64, f), seed, device)):
             dst.copy_(src)
+        y.fill_(float("nan"))
         graph.replay()
         check(y, oracle(x))
 

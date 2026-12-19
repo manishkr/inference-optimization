@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import build
 import gdn_tree_verify as gdn
 from gdn_tree_verify.testing import (
+    NumericalError,
     check,
     inputs,
     oracle,
@@ -87,6 +88,8 @@ def measure(a, case, device, cache):
             rng.shuffle(names)
             for name in names:
                 call, graph, out, meta = plans[name]
+                if a.mode == "graph":
+                    out.fill_(float("nan"))
                 cache.add_(1)
                 torch.cuda._sleep(2000000)
                 start.record()
@@ -96,9 +99,27 @@ def measure(a, case, device, cache):
                     out = call()
                 end.record()
                 end.synchronize()
-                report = check(out, ref)
+                try:
+                    report = check(out, ref)
+                except NumericalError as exc:
+                    failure = dict(
+                        exc.report,
+                        case=case.name,
+                        backend=name,
+                        repetition=rep,
+                        sample=i,
+                    )
+                    if a.output:
+                        for field in ("max_abs", "rho"):
+                            if not math.isfinite(failure[field]):
+                                failure[field] = None
+                        Path(a.output).write_text(
+                            json.dumps({"validation_error": failure}, indent=2) + "\n"
+                        )
+                    raise NumericalError(failure) from exc
                 if i < 0:
                     continue
+                meta["failures"] += report["failures"]
                 meta["samples_us"][-1].append(start.elapsed_time(end) * 1000)
                 if report["rho"] > meta["rho"]:
                     meta.update(

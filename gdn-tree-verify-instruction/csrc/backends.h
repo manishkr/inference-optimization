@@ -1,6 +1,7 @@
 #pragma once
 #include <cuda_bf16.h>
 #include <cuda_runtime.h>
+#include <vector>
 using BF = __nv_bfloat16;
 struct Args {
   int hv, n;
@@ -22,6 +23,7 @@ inline int shared(int n, Mode m) {
 }
 void run(Args, Mode, float *, cudaStream_t);
 struct Resources {
-  int regs, shared_bytes, local_bytes, blocks;
+  const char *name;
+  int threads, regs, static_bytes, dynamic_bytes, local_bytes, blocks;
 };
-Resources resources(Mode, int);
+std::vector<Resources> resources(Mode, int);

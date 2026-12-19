@@ -47,6 +47,7 @@ def _cases(full):
                 "random",
             ):
                 yield Case(h, n, f)
+            yield Case(h, n, "chain3", "ancestor")
             if full or (h, n) in [(16, 8), (48, 64)]:
                 for pattern in (
                     "reset",
@@ -68,6 +69,8 @@ def _cases(full):
 
 
 def parents(n, f, seed):
+    if f == "chain3":
+        return [-1, 0, 1] + [-1] * (n - 3)
     rng = random.Random(seed)
     p = []
     depth = []
@@ -120,6 +123,20 @@ def inputs(case, seed=100, device="cpu"):
         a.fill_(0.9)
         a[..., ::3] = 0
         b.fill_(1)
+    elif pattern == "ancestor":
+        # The root and grandchild write orthogonal keys. Their projected
+        # contributions cancel only with an accurate two-edge decay.
+        for t in (s, q, k, v, b):
+            t.zero_()
+        a.fill_(1)
+        a[:, :, 1:3] = 0.9
+        k[:, :, 0, 0] = 1
+        k[:, :, 2, 1] = 1
+        q[:, :, 2, :2] = 0.5
+        v[:, :, 0] = 1
+        v[:, :, 2] = -1
+        b[:, :, 0] = 1
+        b[:, :, 2] = a[:, :, 1] * a[:, :, 2]
     elif pattern == "zero_q":
         q.zero_()
     elif pattern == "zero_sv":
@@ -221,15 +238,25 @@ def errors(y, r):
     return {"max_abs": absolute, "rho": rho, "worst": coords, "failures": int(count)}
 
 
+class NumericalError(ValueError):
+    def __init__(self, report):
+        self.report = report
+        super().__init__(f"Output failed FP64 comparison: {report}")
+
+
 def check(y, r):
-    assert (
+    if not (
         y.dtype == torch.bfloat16
         and y.shape == r.shape
         and y.device == r.device
         and y.is_contiguous()
-    )
+    ):
+        raise ValueError(
+            "Expected a contiguous BF16 output matching reference shape and device"
+        )
     report = errors(y, r)
-    assert not report["failures"], report
+    if report["failures"]:
+        raise NumericalError(report)
     return report
 
 
@@ -245,7 +272,8 @@ def profile_call(call, device, mode, n):
         torch.cuda.reset_peak_memory_stats()
         y = call()
         scratch = torch.cuda.max_memory_allocated() - torch.cuda.memory_allocated()
-        assert scratch <= 16 * 1024**2
+        if scratch > 16 * 1024**2:
+            raise RuntimeError(f"Workspace exceeds 16 MiB: {scratch} bytes")
         del y
         graph = torch.cuda.CUDAGraph(keep_graph=True)
         with torch.cuda.graph(graph):
@@ -258,16 +286,21 @@ def profile_call(call, device, mode, n):
         if status or count.value != (2, 4, 2, 2, 2, 1)[mode]:
             raise RuntimeError(f"unexpected graph nodes {count.value}, status {status}")
         graph.instantiate()
-        regs, smem, local, blocks = _extension().resources(mode, n)
+        kernels = _extension().resources(mode, n)
+        if len(kernels) != count.value or any(k["blocks_per_sm"] < 1 for k in kernels):
+            raise RuntimeError(f"Invalid kernel resource report: {kernels}")
+        # Keep the final kernel fields for existing JSON consumers.
+        summary = {
+            key: kernels[-1][key]
+            for key in ("registers", "shared_bytes", "local_bytes", "blocks_per_sm")
+        }
         return (
             graph,
             output,
             {
+                **summary,
                 "launches": count.value,
                 "workspace_bytes": scratch,
-                "registers": regs,
-                "shared_bytes": smem,
-                "local_bytes": local,
-                "blocks_per_sm": blocks,
+                "kernels": kernels,
             },
         )

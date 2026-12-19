@@ -117,7 +117,10 @@ At N=64 the T4 dense solve used 57,952 bytes of shared memory and 36 registers
 per thread. It admitted one resident block per SM. The path-only coefficient
 cache used 12,640 bytes and 36 registers. Global coefficients used 8,544 bytes
 and 34 registers. Both lighter variants admitted four blocks per SM. These
-are occupancy limits from the CUDA runtime. Use `./bolt.sh bench --tune`
+are occupancy limits from the CUDA runtime. The portable producer used 55
+registers per thread, 15,616 bytes of static shared memory, zero dynamic
+shared memory and zero local bytes per thread. Its 128-thread blocks admitted
+four resident blocks per SM. Use `./bolt.sh bench --tune`
 to compare all three. At the largest shape measured temporary allocation was
 4,469,248 bytes for portable and 10,760,704 bytes for starter.
 
@@ -152,15 +155,19 @@ abs(float(output) - ref) <= 2^-14 + (2^-8 + 2^-16) * abs(ref)
 Zero queries and simultaneous zero state and values require exact zeros.
 Tests cover all head counts and sizes, relabeled forests, repeated and
 near-unit keys, cancellation, resets, small operands, rounding boundaries
-and deliberately degraded arithmetic. Diagnostic tests compare projections,
+and deliberately degraded arithmetic. A three-node cancellation case tests
+the product of two ancestor gates independently of Gram rounding. Grouping
+controls change only the Q/K mapping while preserving each value head.
+Diagnostic tests compare projections,
 Gram matrices, path coefficients, decay and pseudo-values, recording errors
 before and after final rounding. Contract tests include aliased offset views,
 concurrent streams, changing graph inputs, output retention, graph node counts
 and peak allocated bytes excluding inputs and output. Limits are eight kernel
 launches and 16 MiB scratch per call. Sanitizer tests require NVIDIA Compute
-Sanitizer on PATH and exercise N=8 and N=64.
+Sanitizer on PATH. They exercise offset and aliased inputs at HV=16 with
+N=8 and N=64, plus the production dense solve at HV=48, N=32.
 
-On the T4, 575 tests passed and 17 native BF16 tests were skipped. Compute
+On the T4, 606 tests passed and 18 native BF16 tests were skipped. Compute
 Sanitizer 2025.3.1 reported zero memory errors and zero race hazards.
 
 ## Benchmarks
@@ -188,8 +195,18 @@ Each of three repetitions uses two warmups then 60 samples in full mode or
 20 otherwise. Quick mode covers two cases. Case latency is the median of
 repetition medians. The geometric mean weights all 16 starter/portable ratios
 equally. JSON includes raw samples, median absolute deviations, maximum error,
-worst normalized error coordinates, launch counts, workspace, solve resources
-and environment details.
+worst normalized error coordinates, launch counts, workspace, kernel resources
+and environment details. The `kernels` array lists each launch in order with
+threads per block, registers and local bytes per thread, static and dynamic
+shared bytes per block and the resident block limit per SM. The top-level
+resource fields still describe the last kernel.
+
+Before each replay the harness fills the captured output with NaNs outside
+the timing interval. Metadata, numerical and resource checks remain active
+with optimized Python. The first failing numerical sample stops the run.
+With `--output`, its `validation_error` report includes the case, backend,
+repetition, sample index, failing element count and worst coordinates.
+Nonfinite error magnitudes appear as JSON null.
 
 ### Tesla T4 results
 

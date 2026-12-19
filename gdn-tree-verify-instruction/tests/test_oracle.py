@@ -89,13 +89,13 @@ def test_projection_and_split():
         assert errors(oracle((s - rem, *x[1:])).bfloat16(), r)["failures"] == 0
 
 
-@pytest.mark.parametrize("kind", ["coefficient", "pseudo"])
+@pytest.mark.parametrize("kind", ["diagonal_gram", "pseudo"])
 def test_root_mutants(kind):
-    x = inputs(Case(16, 8, "roots", "cancel" if kind == "coefficient" else "repeat"))
+    x = inputs(Case(16, 8, "roots", "cancel" if kind == "diagonal_gram" else "repeat"))
     s, _p, q, k, v, a, b = [t.double() for t in x]
     coeff = (q * k).sum(-1, keepdim=True)
     u = b[..., None] * (v - a[..., None] * (k @ s))
-    if kind == "coefficient":
+    if kind == "diagonal_gram":
         coeff = coeff.bfloat16().double()
     else:
         u = u.bfloat16().double()
@@ -103,9 +103,44 @@ def test_root_mutants(kind):
     assert errors(y.bfloat16(), oracle(x))["rho"] > 2
 
 
-def test_grouping_and_decay():
+def test_ancestor_decay_mutant():
+    # Orthogonal writes make the two pseudo-values independent of decay.
+    # At node 2 the attenuated root write cancels the local write.
+    x = inputs(Case(16, 8, "chain3", "ancestor"))
+    _, _, _, _, v, a, b = x
+    ref = oracle(x)[:, :, 2]
+    decay = a[:, :, 1] * a[:, :, 2]
+    local = b[:, :, 2, None].double() * v[:, :, 2].double()
+
+    def output(coefficient):
+        return (
+            0.5 * (coefficient.double()[..., None] * v[:, :, 0].double() + local)
+        ).bfloat16()
+
+    assert errors(output(decay), ref)["failures"] == 0
+    assert errors(output(decay.bfloat16()), ref)["rho"] > 2
+
+
+@pytest.mark.parametrize("h", [32, 48])
+def test_wrong_head_mapping(h):
+    x = inputs(Case(h, 8, "forest16"))
+    s, p, q, k, v, a, b = x
+    # Each consecutive block of 16 value heads incorrectly restarts Q/K at 0.
+    # Keep state, values and gates in their original order.
+    wrong = []
+    for start in range(0, h, 16):
+        heads = slice(start, start + 16)
+        wrong.append(
+            oracle((s[:, heads], p, q, k, v[:, heads], a[:, heads], b[:, heads]))
+        )
+    ref = oracle(x)
+    mutant = torch.cat(wrong, dim=1)
+    assert torch.equal(mutant[:, 0], ref[:, 0])
+    assert errors(mutant.bfloat16(), ref)["rho"] > 2
+
+
+def test_missing_decay():
     x = inputs(Case(48, 8, "forest16"))
     y = oracle(x)
-    assert errors(y.roll(1, 1), y)["rho"] > 2
     x[5].fill_(1)
     assert errors(oracle(x), y)["rho"] > 2

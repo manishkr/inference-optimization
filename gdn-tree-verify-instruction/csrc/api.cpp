@@ -55,8 +55,20 @@ std::vector<T> verify(std::vector<T> a, int mode, bool debug) {
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("verify", &verify);
   m.def("resources", [](int mode, int n) {
-    auto r = resources(Mode(mode), n);
-    return std::make_tuple(r.regs, r.shared_bytes, r.local_bytes, r.blocks);
+    pybind11::list result;
+    for (auto r : resources(Mode(mode), n)) {
+      pybind11::dict row;
+      row["name"] = r.name;
+      row["threads"] = r.threads;
+      row["registers"] = r.regs;
+      row["static_shared_bytes"] = r.static_bytes;
+      row["dynamic_shared_bytes"] = r.dynamic_bytes;
+      row["shared_bytes"] = r.static_bytes + r.dynamic_bytes;
+      row["local_bytes"] = r.local_bytes;
+      row["blocks_per_sm"] = r.blocks;
+      result.append(row);
+    }
+    return result;
   });
   m.attr("archs") = std::vector<int>{GDN_ARCHS};
 }
