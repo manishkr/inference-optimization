@@ -16,6 +16,20 @@ import xor_trellis as xt
 from xor_trellis.testing import performance_cases, quick_cases, random_inputs
 
 
+def driver_version():
+    """The driver can be usable even in containers without nvidia-smi."""
+    try:
+        output = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return next((line.strip() for line in output.splitlines() if line.strip()), None)
+
+
 def batch_size(case):
     return min(64, max(1, (1 << 30) // case.input_bytes))
 
@@ -107,13 +121,8 @@ def main():
         compute_capability=torch.cuda.get_device_capability(device),
         sms=props.multi_processor_count,
         architectures=xt._extension().archs,
-        driver=subprocess.check_output(
-            ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"],
-            text=True,
-        ).splitlines()[0],
-        nvcc=subprocess.check_output(
-            [build.wheel_cuda_home() / "bin/nvcc", "--version"], text=True
-        ).strip(),
+        driver=driver_version(),
+        **build.compiler_metadata(),
         cuda=torch.version.cuda,
         warmup_batches=args.warmup,
     )

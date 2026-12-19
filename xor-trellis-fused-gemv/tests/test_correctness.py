@@ -41,3 +41,19 @@ def test_scale_extremes(device, backends):
         assert y[1, 3].item() == 0
         assert y[1, 4].item() == -6 * 122880 * 2**16
         t.check(y, t.oracle(x, w, s), 32)
+
+
+def test_bf16_ties_to_even(device, backend):
+    # Unit weights. Put the two exactly representable terms in separate
+    # scale groups so the two-part launch rounds only after the merge.
+    x = torch.zeros((4, 64), device=device, dtype=torch.bfloat16)
+    x[:, 0] = torch.tensor([1, 1, -1, -1], device=device)
+    x[:, 32] = torch.tensor([1, 3, -1, -3], device=device) / 256
+    w = torch.full((1, 4, 64), 255, device=device, dtype=torch.uint8)
+    s = torch.full((16, 2), 112, device=device, dtype=torch.uint8)
+    expected = torch.tensor(
+        [1, 1.015625, -1, -1.015625], device=device, dtype=torch.bfloat16
+    )[:, None].expand(4, 16)
+    for parts in (1,) if backend == "starter" else (1, 2):
+        out = xt._extension().gemv(x, w, s, backend, parts)
+        assert torch.equal(out, expected)

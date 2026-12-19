@@ -137,10 +137,14 @@ print(f'# {len(cases)} $kind cases')"
 
 cmd_info() {
     python_run -c "
-import platform, subprocess, sys, torch, xor_trellis
-from build import wheel_cuda_home
-home = wheel_cuda_home()
-nvcc = subprocess.run([str(home / 'bin' / 'nvcc'), '--version'], capture_output=True, text=True).stdout.split('release ')[-1].split(',')[0] if home else 'not installed'
+import platform, sys, torch, xor_trellis
+from build import compiler_metadata
+try:
+    meta = compiler_metadata()
+    nvcc = meta['nvcc'].split('release ')[-1].split(',')[0]
+    nvcc += ' (' + meta['nvcc_command'] + ')'
+except FileNotFoundError:
+    nvcc = 'no recorded build'
 print(f'python      {platform.python_version()}')
 print(f'torch       {torch.__version__} (CUDA {torch.version.cuda})')
 print(f'nvcc        {nvcc}')

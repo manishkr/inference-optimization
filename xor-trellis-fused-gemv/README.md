@@ -105,7 +105,10 @@ Build without fast math or flush-to-zero.
 
 The caller guarantees finite x with each entry zero or **2⁻²⁴ ≤ |x| ≤ 2¹⁶**.
 NaNs, infinities and values outside this domain are unsupported. Kernels do
-not scan inputs to enforce numerical preconditions.
+not scan inputs to enforce numerical preconditions. These bounds are part of
+the operator contract even when the exact output fits in BF16. For example,
+an activation of 2¹²⁶ times an unscaled payload of −6 overflows FP32 before
+group scaling. Even a zero scale can then produce NaN.
 
 The largest unscaled product is 393216. With a maximum scale of 122880,
 the sum of absolute products stays below 2⁵¹ even at K=32768. The smallest
@@ -249,7 +252,11 @@ BF16 tensor-core correctness and performance still require a compatible GPU.
 
 Use `./bolt.sh build` for incremental builds or `./bolt.sh build --force`
 to recompile every native object. The build fingerprints the native sources,
-headers, build scripts, architecture override and dependency lockfile.
+headers, build scripts, architecture override, dependency lockfile and
+toolchain overrides (`CUDA_HOME`, `CUDA_PATH`, `CC`, `CXX`, `PYTORCH_NVCC`,
+`NVCC_PREPEND_FLAGS`, `NVCC_APPEND_FLAGS`). Use a forced rebuild if a compiler
+changes in place. Benchmark JSON includes the build's compiler command and
+version. The driver field is null when `nvidia-smi` is unavailable.
 The extension lives in `.build/lib`. Run `./bolt.sh clean` to remove build
 products and Python caches or `./bolt.sh clean --all` to remove the local
 environment and tools as well. See `./bolt.sh help` for all commands.
